@@ -1,0 +1,28 @@
+name: Publish game
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Download game
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern game.zip
+          unzip -q game.zip -d site
+          test -s site/index.html && test -s site/index.pck && test -s site/index.wasm || exit 1
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: publish
+        uses: actions/deploy-pages@v4
