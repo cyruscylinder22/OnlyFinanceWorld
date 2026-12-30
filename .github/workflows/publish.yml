@@ -2,10 +2,20 @@ name: Publish game
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag containing game.zip
+        required: true
+        type: string
+        default: v0.4
 permissions:
   contents: read
   pages: write
   id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -16,13 +26,31 @@ jobs:
       - name: Download game
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern game.zip
+          set -euo pipefail
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern game.zip -- "$TAG"
+          sha256sum game.zip
           unzip -q game.zip -d site
-          test -s site/index.html && test -s site/index.pck && test -s site/index.wasm || exit 1
+          for file in index.html index.pck index.wasm index.js; do test -s "site/$file"; done
+          sha256sum site/index.html | cut -d ' ' -f 1 > site/build.txt
+          echo "Release $TAG, commit $GITHUB_SHA"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
       - id: publish
         uses: actions/deploy-pages@v4
+      - name: Verify published game
+        env:
+          SITE: ${{ steps.publish.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..20}; do
+            if curl -fsSL --max-time 15 "${SITE%/}/index.html?check=$GITHUB_RUN_ID-$attempt" -o live.html && cmp -s site/index.html live.html; then
+              echo "The live page matches this release."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Pages accepted the deployment but the live HTML still differs from the release."
+          exit 1
